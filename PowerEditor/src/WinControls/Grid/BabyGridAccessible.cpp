@@ -89,7 +89,9 @@ class BabyGridUiaRowProvider;
 class BabyGridUiaProvider final : public IRawElementProviderSimple, public IRawElementProviderFragment, public IRawElementProviderFragmentRoot, public ISelectionProvider
 {
 public:
-	explicit BabyGridUiaProvider(HWND hGrid) : _hGrid(hGrid) {}
+	explicit BabyGridUiaProvider(HWND hGrid) : _hGrid(hGrid)
+	{
+	}
 
 	void disconnect()
 	{
