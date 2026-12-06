@@ -31,11 +31,13 @@ namespace
 	using PfnUiaReturnRawElementProvider = LRESULT(WINAPI*)(HWND, WPARAM, LPARAM, IRawElementProviderSimple*);
 	using PfnUiaHostProviderFromHwnd = HRESULT(WINAPI*)(HWND, IRawElementProviderSimple**);
 	using PfnUiaRaiseAutomationEvent = HRESULT(WINAPI*)(IRawElementProviderSimple*, EVENTID);
+	using PfnUiaRaiseStructureChangedEvent = HRESULT(WINAPI*)(IRawElementProviderSimple*, StructureChangeType, int*, int);
 	using PfnUiaClientsAreListening = BOOL(WINAPI*)();
 
 	PfnUiaReturnRawElementProvider pfnUiaReturnRawElementProvider = nullptr;
 	PfnUiaHostProviderFromHwnd pfnUiaHostProviderFromHwnd = nullptr;
 	PfnUiaRaiseAutomationEvent pfnUiaRaiseAutomationEvent = nullptr;
+	PfnUiaRaiseStructureChangedEvent pfnUiaRaiseStructureChangedEvent = nullptr;
 	PfnUiaClientsAreListening pfnUiaClientsAreListening = nullptr;
 
 	template <typename P>
@@ -57,6 +59,7 @@ namespace
 				&& loadFn(hUiaCore, pfnUiaReturnRawElementProvider, "UiaReturnRawElementProvider")
 				&& loadFn(hUiaCore, pfnUiaHostProviderFromHwnd, "UiaHostProviderFromHwnd")
 				&& loadFn(hUiaCore, pfnUiaRaiseAutomationEvent, "UiaRaiseAutomationEvent")
+				&& loadFn(hUiaCore, pfnUiaRaiseStructureChangedEvent, "UiaRaiseStructureChangedEvent")
 				&& loadFn(hUiaCore, pfnUiaClientsAreListening, "UiaClientsAreListening");
 		}();
 		return isLoaded;
@@ -88,14 +91,53 @@ class BabyGridUiaProvider final : public IRawElementProviderSimple, public IRawE
 public:
 	explicit BabyGridUiaProvider(HWND hGrid) : _hGrid(hGrid) {}
 
-	void disconnect() { _hGrid = nullptr; }
-	bool isAlive() const { return _hGrid != nullptr; }
-	bool hasFocus() const { return isAlive() && ::GetFocus() == _hGrid; }
-	bool isEnabled() const { return isAlive() && ::IsWindowEnabled(_hGrid); }
+	void disconnect()
+	{
+		_hGrid = nullptr;
+	}
 
-	int getRowCount() const { return sendGridMessage(BGM_GETROWS); }
-	int getCurrentRow() const { return sendGridMessage(BGM_GETROW); }
-	bool isValidRow(int row) const { return isAlive() && row >= 1 && row <= getRowCount(); }
+	bool isAlive() const
+	{
+		return _hGrid != nullptr;
+	}
+
+	bool hasFocus() const
+	{
+		return isAlive() && ::GetFocus() == _hGrid;
+	}
+
+	bool isEnabled() const
+	{
+		return isAlive() && ::IsWindowEnabled(_hGrid);
+	}
+
+	// The rows version changes when all the rows are replaced (filter, other shortcuts category...):
+	// the row providers of the previous versions are not available anymore, so they cannot become other rows.
+	void invalidateRows()
+	{
+		++_rowsVersion;
+	}
+
+	unsigned int getRowsVersion() const
+	{
+		return _rowsVersion;
+	}
+
+	int getRowCount() const
+	{
+		return sendGridMessage(BGM_GETROWS);
+	}
+
+	int getCurrentRow() const
+	{
+		return sendGridMessage(BGM_GETROW);
+	}
+
+	bool isValidRow(int row) const
+	{
+		return isAlive() && row >= 1 && row <= getRowCount();
+	}
+
 	std::wstring getRowText(int row) const;
 	RECT getRowScreenRect(int row) const;
 	void selectRow(int row) const;
@@ -135,11 +177,13 @@ public:
 private:
 	~BabyGridUiaProvider() = default;
 
-	int sendGridMessage(UINT message, WPARAM wParam = 0, LPARAM lParam = 0) const {
+	int sendGridMessage(UINT message, WPARAM wParam = 0, LPARAM lParam = 0) const
+	{
 		return static_cast<int>(::SendMessage(_hGrid, message, wParam, lParam));
 	}
 
 	HWND _hGrid = nullptr;
+	unsigned int _rowsVersion = 0;
 	LONG _refCount = 1;
 };
 
@@ -147,7 +191,8 @@ private:
 class BabyGridUiaRowProvider final : public IRawElementProviderSimple, public IRawElementProviderFragment, public ISelectionItemProvider
 {
 public:
-	BabyGridUiaRowProvider(BabyGridUiaProvider* pGrid, int row) : _pGrid(pGrid), _row(row) {
+	BabyGridUiaRowProvider(BabyGridUiaProvider* pGrid, int row) : _pGrid(pGrid), _rowsVersion(pGrid->getRowsVersion()), _row(row)
+	{
 		_pGrid->AddRef();
 	}
 
@@ -178,13 +223,18 @@ public:
 	HRESULT STDMETHODCALLTYPE get_SelectionContainer(IRawElementProviderSimple** pRetVal) override;
 
 private:
-	~BabyGridUiaRowProvider() {
+	~BabyGridUiaRowProvider()
+	{
 		_pGrid->Release();
 	}
 
-	bool isAvailable() const { return _pGrid->isValidRow(_row); }
+	bool isAvailable() const
+	{
+		return _rowsVersion == _pGrid->getRowsVersion() && _pGrid->isValidRow(_row);
+	}
 
 	BabyGridUiaProvider* _pGrid = nullptr;
+	unsigned int _rowsVersion = 0;
 	int _row = 0;
 	LONG _refCount = 1;
 };
@@ -722,7 +772,7 @@ HRESULT STDMETHODCALLTYPE BabyGridUiaRowProvider::GetRuntimeId(SAFEARRAY** pRetV
 	if (!isAvailable())
 		return uiaElementNotAvailable;
 
-	int runtimeId[]{ UiaAppendRuntimeId, _row };
+	int runtimeId[]{ UiaAppendRuntimeId, static_cast<int>(_rowsVersion), _row };
 	SAFEARRAY* pRuntimeId = ::SafeArrayCreateVector(VT_I4, 0, static_cast<ULONG>(std::size(runtimeId)));
 	if (!pRuntimeId)
 		return E_OUTOFMEMORY;
@@ -860,17 +910,41 @@ LRESULT BabyGridAccessible::onGetObject(HWND hGrid, WPARAM wParam, LPARAM lParam
 
 void BabyGridAccessible::notifyCurrentRowChanged(HWND hGrid)
 {
-	// nothing to do if no UI Automation client uses the grid, or if the events are already on their way
-	if (!_pProvider || _isEventPending)
-		return;
-
-	_isEventPending = ::PostMessage(hGrid, BGM_RAISEUIAEVENTS, 0, 0) != FALSE;
+	// nothing to do if no UI Automation client uses the grid
+	if (_pProvider)
+		postEvents(hGrid);
 }
 
-void BabyGridAccessible::raiseCurrentRowEvents()
+void BabyGridAccessible::notifyRowsReplaced(HWND hGrid)
 {
+	if (!_pProvider)
+		return;
+
+	_pProvider->invalidateRows();
+	_areRowsReplaced = true;
+	postEvents(hGrid);
+}
+
+void BabyGridAccessible::postEvents(HWND hGrid)
+{
+	// the events already on their way will be raised with the state of the grid at that time
+	if (!_isEventPending)
+		_isEventPending = ::PostMessage(hGrid, BGM_RAISEUIAEVENTS, 0, 0) != FALSE;
+}
+
+void BabyGridAccessible::raiseEvents()
+{
+	const bool areRowsReplaced = _areRowsReplaced;
 	_isEventPending = false;
-	if (!_pProvider || !_pProvider->hasFocus() || !pfnUiaClientsAreListening())
+	_areRowsReplaced = false;
+	if (!_pProvider || !pfnUiaClientsAreListening())
+		return;
+
+	// the clients have to get the new rows
+	if (areRowsReplaced)
+		pfnUiaRaiseStructureChangedEvent(_pProvider, StructureChangeType_ChildrenInvalidated, nullptr, 0);
+
+	if (!_pProvider->hasFocus())
 		return;
 
 	const int currentRow = _pProvider->getCurrentRow();
@@ -887,6 +961,7 @@ void BabyGridAccessible::raiseCurrentRowEvents()
 void BabyGridAccessible::release(HWND hGrid)
 {
 	_isEventPending = false;
+	_areRowsReplaced = false;
 	if (!_pProvider)
 		return;
 

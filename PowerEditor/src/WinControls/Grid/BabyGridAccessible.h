@@ -38,13 +38,20 @@ public:
 	// The UI Automation events are raised later on BGM_RAISEUIAEVENTS, when the grid has scrolled to the current row.
 	void notifyCurrentRowChanged(HWND hGrid);
 
+	// To call when all the rows are removed (BGM_CLEARGRID), before the grid is filled again.
+	// The rows given before to the clients become not available, and the clients are told to get the new rows on BGM_RAISEUIAEVENTS.
+	void notifyRowsReplaced(HWND hGrid);
+
 	// BGM_RAISEUIAEVENTS handler of the grid
-	void raiseCurrentRowEvents();
+	void raiseEvents();
 
 	// WM_DESTROY handler of the grid
 	void release(HWND hGrid);
 
 private:
+	void postEvents(HWND hGrid);
+
 	BabyGridUiaProvider* _pProvider = nullptr;
 	bool _isEventPending = false;
+	bool _areRowsReplaced = false;
 };

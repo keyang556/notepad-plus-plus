@@ -94,7 +94,7 @@ struct GridHandleStruct
 	BOOL REMEMBERINTEGRALROWS = FALSE;
 	BOOL INITIALCONTENT = FALSE;
 	int columnwidths[MAX_COLS + 1];
-	BabyGridAccessible accessible;
+	BabyGridAccessible _accessible;
 
 	GridHandleStruct() {
 		for (int k = 0; k < MAX_COLS; k++)
@@ -887,7 +887,7 @@ void NotifyRowChanged(HWND hWnd, int SI)
 	SendMessage(GetParent(hWnd), WM_COMMAND, wParam, lParam);
 	wParam = MAKEWPARAM(BGHS[SI].gridmenu, BGN_SELCHANGE);
 	SendMessage(GetParent(hWnd), WM_COMMAND, wParam, lParam);
-	BGHS[SI].accessible.notifyCurrentRowChanged(hWnd);
+	BGHS[SI]._accessible.notifyCurrentRowChanged(hWnd);
 }
 
 
@@ -1290,7 +1290,7 @@ LRESULT CALLBACK GridProc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lParam)
 			break;
 
 		case BGM_RAISEUIAEVENTS:
-			BGHS[SelfIndex].accessible.raiseCurrentRowEvents();
+			BGHS[SelfIndex]._accessible.raiseEvents();
 			break;
 
 		case BGM_GETOWNERDRAWITEM:
@@ -1658,6 +1658,7 @@ LRESULT CALLBACK GridProc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lParam)
 				GetClientRect(hWnd, &rect);
 				InvalidateRect(hWnd, &rect, TRUE);
 			}
+			BGHS[SelfIndex]._accessible.notifyRowsReplaced(hWnd);
 			break;
 
 		case BGM_DELETECELL:
@@ -2694,12 +2695,12 @@ LRESULT CALLBACK GridProc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lParam)
 			if (SelfIndex < 0)
 				return DefWindowProc(hWnd, message, wParam, lParam);
 
-			return BGHS[SelfIndex].accessible.onGetObject(hWnd, wParam, lParam);
+			return BGHS[SelfIndex]._accessible.onGetObject(hWnd, wParam, lParam);
 		}
 
 		case WM_DESTROY:
 		{
-			BGHS[SelfIndex].accessible.release(hWnd);
+			BGHS[SelfIndex]._accessible.release(hWnd);
 			SendMessage(BGHS[SelfIndex].hlist1, LB_RESETCONTENT, 0, 0);
 			DestroyWindow(BGHS[SelfIndex].hlist1);
 			BGHS[SelfIndex].gridmenu = 0;
@@ -2752,7 +2753,7 @@ LRESULT CALLBACK GridProc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lParam)
 				CreateCaret(hWnd, NULL, 3, tm.tmAscent);
 			}
 			RefreshGrid(hWnd);
-			BGHS[SelfIndex].accessible.notifyCurrentRowChanged(hWnd);
+			BGHS[SelfIndex]._accessible.notifyCurrentRowChanged(hWnd);
 			break;
 		case WM_KILLFOCUS:
 			DestroyCaret();
